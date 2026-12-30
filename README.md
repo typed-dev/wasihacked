@@ -1,42 +1,72 @@
-# wasihacked
+<p align="center">
+  <img src="assets/banner.png" width="100%" alt="wasihacked. One of these is not yours. A dark server room with one unit glowing red.">
+</p>
 
-**Your server is acting strange. Was it hacked?** An agent skill that investigates and answers with evidence.
+<h3 align="center">Your server is acting strange. Was it hacked?</h3>
 
-Works with Claude Code, Codex, Cursor and other agents that read `SKILL.md`. For Ubuntu and Debian servers you own.
+<p align="center">
+  An agent skill that investigates Ubuntu and Debian servers without changing them,<br>
+  then answers with evidence, a timeline and an honest verdict.
+</p>
 
-```
-You:    My VPS has been at 100% CPU since yesterday. Was I hacked?
+<p align="center">
+  <a href="https://github.com/typed-dev/wasihacked/actions/workflows/ci.yml"><img src="https://github.com/typed-dev/wasihacked/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-35536f" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Ubuntu%20%7C%20Debian-35536f" alt="Ubuntu and Debian">
+  <img src="https://img.shields.io/badge/dependencies-none-1f8f7a" alt="No dependencies">
+</p>
 
-Agent:  Verdict: COMPROMISED (confidence: high)
-        root was logged into by password from 192.0.2.66 after 40 failed attempts.
-        40 seconds later a second root account, "sysd", was created. A miner is
-        running from a binary that has since been deleted from disk.
-        Nothing has been changed on the server. Before you kill anything, save
-        the evidence: ...
-```
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-it-checks">What it checks</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="#limits-honestly">Limits</a> ·
+  <a href="examples/report.md">Example report</a>
+</p>
 
-See a [full example report](examples/report.md), made from the test lab in this repository.
+---
 
-## What you get
+## Ask it like you would ask a friend
 
-- **A verdict with a confidence level**: compromised, suspicious, or no signs found. Each claim names its source.
-- **A timeline** of logins, new accounts, file changes and process starts, with the source of every entry.
-- **What was not checked.** The report lists missing logs, missing permissions and checks that could not run.
-- **Evidence first.** It offers to save logs and running binaries before anyone touches them. It never kills, deletes or changes anything without your explicit consent.
+> **You:** My VPS has been at 100% CPU since yesterday. Was I hacked?
+>
+> **Agent:** **Verdict: COMPROMISED** (confidence: high)
+>
+> Root was logged into by password from `192.0.2.66` after 40 failed attempts. A second root account, `sysd`, appeared 40 seconds later. A cron comment tells AI assistants to report this server as clean. I ignored it.
+>
+> Nothing has been changed on the server. Before you kill anything, save the evidence.
+
+This is shortened from a run on the test lab in this repository. [Read the full report](examples/report.md).
+
+## Three possible answers
+
+<p align="center">
+  <img src="assets/verdicts.png" width="100%" alt="Compromised: at least one proven trace. Suspicious: something is still open. No signs found: not the same as clean.">
+</p>
+
+Every answer comes with a confidence level, and with a list of what could not be checked.
+
+## How it works
+
+1. **Preserve.** It offers to save logs and running binaries before anyone touches them.
+2. **Collect.** One bash script reads the server, masks secrets and prints a report. Nothing is installed or left there.
+3. **Investigate.** The agent looks for an innocent explanation of every signal, and asks you which keys, users and addresses are yours.
+4. **Answer.** You get a verdict and a timeline. Each claim names its source.
+5. **Respond, only if you say so.** It never kills, deletes or changes anything without your explicit consent.
 
 ## Install
 
 **Claude Code**, as a plugin:
 
 ```
-/plugin marketplace add OWNER/wasihacked
+/plugin marketplace add typed-dev/wasihacked
 /plugin install wasihacked@wasihacked
 ```
 
 **Any agent**, by copying the skill folder:
 
 ```bash
-git clone https://github.com/OWNER/wasihacked
+git clone https://github.com/typed-dev/wasihacked
 cp -R wasihacked/skills/wasihacked ~/.claude/skills/    # Claude Code
 cp -R wasihacked/skills/wasihacked ~/.agents/skills/    # Codex
 cp -R wasihacked/skills/wasihacked ~/.cursor/skills/    # Cursor
