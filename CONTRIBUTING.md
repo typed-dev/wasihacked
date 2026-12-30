@@ -31,4 +31,9 @@ bash tests/run.sh                        # everything, needs Docker and Node.js
 bash tests/run.sh lint clean:debian:12   # selected scenarios
 ```
 
+## Release
+
+1. Set the same version in `package.json`, `.claude-plugin/plugin.json` and `collect.sh`, and describe it in `CHANGELOG.md`.
+2. Publish a GitHub release with the tag `vX.Y.Z`. The `publish` workflow runs the tests and publishes to npm.
+
 Contributions are accepted under the [MIT License](LICENSE).

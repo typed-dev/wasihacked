@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#run-it-in-ci">CI</a> ·
   <a href="#ask-the-agent-for-a-verdict">Agent skill</a> ·
   <a href="#what-it-checks">What it checks</a> ·
   <a href="#safety">Safety</a> ·
@@ -49,6 +50,59 @@ npx wasihacked --evidence evidence.tar.gz root@example.com
 
 `--save FILE` keeps the full report, `--json` prints it for scripts.
 
+## Run it in CI
+
+Save a result you have reviewed, then let a scheduled job stop when something new appears:
+
+```bash
+npx wasihacked --json root@example.com > baseline.json
+npx wasihacked --baseline baseline.json --fail-on medium root@example.com
+```
+
+Known signals pass. A new signal, or a new SSH key, ends with exit code 1. If the check cannot run, the exit code is 2. New login addresses are shown but do not stop the job.
+
+<details>
+<summary><b>GitHub Actions example, with a key that can only read this report</b></summary>
+
+A root key in CI is a risk of its own, so limit it. Copy the collector to the server and allow the key to run nothing else:
+
+```bash
+scp skills/wasihacked/scripts/collect.sh root@example.com:/usr/local/lib/wasihacked-collect.sh
+```
+
+```
+# /root/.ssh/authorized_keys on the server, one line
+restrict,command="bash /usr/local/lib/wasihacked-collect.sh" ssh-ed25519 AAAA... wasihacked-ci
+```
+
+Update that copy when you update wasihacked. With this key `--days`, `--quick` and `--evidence` have no effect.
+
+```yaml
+name: server check
+on:
+  schedule: [{ cron: '17 5 * * *' }]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          SSH_KEY: ${{ secrets.WASIHACKED_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WASIHACKED_KNOWN_HOSTS }} # output of: ssh-keyscan example.com, checked by you
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519; printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts)
+          npx --yes wasihacked@0.3.0 --baseline baseline.json --fail-on medium root@example.com
+```
+
+**Use a private repository.** The log and `baseline.json` contain host names, IP addresses and key names.
+</details>
+
+A passing job does not prove the server is clean. A known signal also stays known if the file behind it changes, so review the baseline from time to time.
+
 ## Ask the agent for a verdict
 
 The command shows signals. The agent skill investigates them, looks for innocent explanations and gives a verdict.
@@ -70,6 +124,7 @@ This is shortened from a run on the test lab. [Read the full report](examples/re
 | | `npx wasihacked` | Agent skill |
 |---|---|---|
 | Signals, timeline, evidence archive | yes | yes |
+| Watches for changes in CI | yes | no |
 | Checks innocent explanations | short hints | yes, with follow-up commands |
 | Verdict with confidence | no | yes |
 | Help with isolating and rebuilding | no | yes, if you ask |

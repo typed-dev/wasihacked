@@ -24,6 +24,9 @@ Options
   --evidence FILE    save logs and running binaries to FILE (.tar.gz) and stop;
                      not masked, may contain malware, keep it private
   --json             print the result as JSON
+  --baseline FILE    compare with an earlier --json result: what is in it counts as known
+  --fail-on LEVEL    for CI: exit with 1 on a signal of this level or higher
+                     (high, medium or low) that is not in the baseline
   -h, --help
   -v, --version
 
@@ -31,6 +34,7 @@ Examples
   npx wasihacked root@example.com
   npx wasihacked deploy@example.com -- -p 2222 -i ~/.ssh/key
 
+Exit codes: 0 done, 1 stopped by --fail-on, 2 the check could not run.
 It only reads. Use it on servers you own or may investigate.`
 
 // [title, when it can be normal]
@@ -120,7 +124,45 @@ export function parse(text) {
   return r
 }
 
-export function render(r, { color = false, target = '', width = 150 } = {}) {
+const LEVELS = ['LOW', 'MEDIUM', 'HIGH']
+
+// The same signal on another day: process, container and counter numbers change, the rest should not.
+export const identity = (f) => [f.code, f.source, f.detail].join('|')
+  .replace(/\/proc\/\d+/g, '/proc/N').replace(/\bp?pid=\d+/g, 'pid=N').replace(/\bcontainer=[0-9a-f]+/g, 'container=N')
+  .replace(/docker inspect [0-9a-f]{12}/g, 'docker inspect N').replace(/\.\d+\.[a-z0-9]{25}\b/g, '')
+  .replace(/after \d+ failed/g, 'after N failed').replace(/\|line \d+:/g, '|line N:')
+
+const keyId = (k) => k.replace(/ #\d+ /, ' ')
+
+export function compare(before, now) {
+  const known = new Set(before.findings.map(identity))
+  const keys = new Set(before.keys.map(keyId))
+  const logins = (r) => r.logins.map((l) => l.match(/^user=\S+ from=\S+/)?.[0]).filter(Boolean)
+  const oldLogins = new Set(logins(before))
+  return {
+    findings: now.findings.filter((f) => !known.has(identity(f))),
+    keys: now.keys.filter((k) => !keys.has(keyId(k))),
+    logins: logins(now).filter((l) => !oldLogins.has(l)),
+  }
+}
+
+// Reasons to stop a CI job. A new key counts as MEDIUM; a new login address does not count, CI runners change theirs.
+export function failures(r, level, changes = null) {
+  const min = LEVELS.indexOf(level)
+  const out = (changes?.findings ?? r.findings).filter((f) => f.code !== 'NOT_ROOT' && LEVELS.indexOf(f.severity) >= min).map((f) => `${f.severity} ${CODES[f.code]?.[0] ?? f.code}: ${f.source}`)
+  if (min <= 1) out.push(...(changes?.keys ?? []).map((k) => `MEDIUM New SSH key: ${k}`))
+  if (r.findings.some((f) => f.code === 'NOT_ROOT')) out.push('the check ran without root, so it cannot pass')
+  return out
+}
+
+function readBaseline(file) {
+  let b
+  try { b = JSON.parse(readFileSync(file, 'utf8')) } catch (e) { throw new Error(`cannot read the baseline ${file}: ${e.code ?? 'not JSON'}`) }
+  if (!b?.complete || ![b.findings, b.keys, b.logins].every(Array.isArray)) throw new Error(`${file} is not a result of --json`)
+  return b
+}
+
+export function render(r, { color = false, target = '', width = 150, changes = null } = {}) {
   const c = (code) => (s) => (color ? `\u001b[${code}m${s}\u001b[0m` : s)
   const bold = c(1), dim = c(2), red = c('1;31'), yellow = c('1;33')
   const cut = (s) => (s.length > width ? `${s.slice(0, width - 3)}...` : s)
@@ -132,6 +174,11 @@ export function render(r, { color = false, target = '', width = 150 } = {}) {
   else out.push(bold('No known signs of a break-in found.'), 'This does not mean the server is clean: a hacked server can lie.')
   if (high || medium) out.push(dim('These are signals, not a verdict. Do not delete or stop anything before you save the evidence.'))
   out.push('')
+
+  if (changes) {
+    const items = [...changes.findings.map((f) => `${f.severity}  ${CODES[f.code]?.[0] ?? f.code}: ${f.source}`), ...changes.keys.map((k) => `key  ${k}`), ...changes.logins.map((l) => `login  ${l}`)]
+    out.push(bold(items.length ? 'New since the baseline' : 'Nothing new since the baseline'), ...items.map((i) => cut(`  ${i}`)), '')
+  }
 
   for (const [sev, tone] of [['HIGH', red], ['MEDIUM', yellow], ['LOW', dim]]) {
     const groups = Map.groupBy ? Map.groupBy(r.findings.filter((f) => f.severity === sev), (f) => f.code) : group(r.findings.filter((f) => f.severity === sev))
@@ -213,7 +260,7 @@ async function main(argv) {
     allowPositionals: true,
     options: {
       local: { type: 'boolean' }, quick: { type: 'boolean' }, json: { type: 'boolean' },
-      days: { type: 'string' }, save: { type: 'string' }, evidence: { type: 'string' },
+      days: { type: 'string' }, save: { type: 'string' }, baseline: { type: 'string' }, 'fail-on': { type: 'string' }, evidence: { type: 'string' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     },
   })
@@ -224,9 +271,15 @@ async function main(argv) {
   if (target && !/^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$/.test(target)) throw new Error('not a valid host')
   if (opt.days !== undefined && !/^[1-9]\d{0,3}$/.test(opt.days)) throw new Error('--days needs a number')
 
+  const level = opt['fail-on']?.toUpperCase()
+  if (level !== undefined && !LEVELS.includes(level)) throw new Error('--fail-on takes high, medium or low')
+  if (opt.evidence && (level || opt.baseline)) throw new Error('--evidence cannot be combined with --fail-on or --baseline')
+  // Read first: a broken baseline should not cost a full run.
+  const baseline = opt.baseline ? readBaseline(opt.baseline) : null
+
   const args = opt.evidence ? ['--evidence'] : ['--days', opt.days ?? '14', ...(opt.quick ? ['--quick'] : [])]
   // Agent and X11 forwarding stay off: a compromised server can abuse them.
-  const [cmd, cmdArgs] = opt.local ? ['bash', ['-s', '--', ...args]] : ['ssh', ['-a', '-x', '-T', ...sshArgs, target, remote(args)]]
+  const [cmd, cmdArgs] = opt.local ? ['bash', ['-s', '--', ...args]] : ['ssh', ['-a', '-x', '-T', ...sshArgs, '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=8', target, remote(args)]]
   const script = readFileSync(COLLECTOR, 'utf8').replaceAll('\r\n', '\n')
   const say = (s) => { if (process.stderr.isTTY) console.error(s) }
 
@@ -241,8 +294,15 @@ async function main(argv) {
   const report = parse(out)
   if (!report.complete) throw new Error(code === 255 ? 'SSH connection failed' : `the collector did not finish (exit ${code})`)
   if (opt.save) writeFileSync(opt.save, clean(out), { flag: 'wx', mode: 0o600 })
-  if (opt.json) return console.log(JSON.stringify({ version, ...report }, null, 2))
-  console.log(render(report, { color: process.stdout.isTTY && !process.env.NO_COLOR, target: opt.local ? 'this machine' : target, width: process.stdout.columns || 150 }))
+  const changes = baseline && compare(baseline, report)
+  if (opt.json) console.log(JSON.stringify({ version, ...report, ...(changes && { changes }) }, null, 2))
+  else console.log(render(report, { changes, color: process.stdout.isTTY && !process.env.NO_COLOR, target: opt.local ? 'this machine' : target, width: process.stdout.columns || 150 }))
+  const reasons = level ? failures(report, level, changes) : []
+  if (reasons.length) {
+    console.error(`wasihacked: stopped by --fail-on ${level.toLowerCase()}`)
+    for (const reason of reasons) console.error(`  ${reason}`)
+    process.exitCode = 1
+  }
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -6,7 +6,7 @@
 #   collect.sh --evidence             raw .tar.gz on stdout (UNMASKED, never show it to a model)
 #   collect.sh --mask                 filter: mask secrets on stdin
 
-VERSION=0.2.0
+VERSION=0.3.0
 unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV ENV CDPATH GREP_OPTIONS
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH LC_ALL=C

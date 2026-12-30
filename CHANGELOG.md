@@ -2,6 +2,13 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org).
 
+## 0.3.0
+
+- `--fail-on LEVEL` for CI: exit code 1 on a signal of that level or higher. A check without root never passes
+- `--baseline FILE` compares with an earlier `--json` result, shows what is new and lets known signals pass. A new SSH key counts as a medium signal
+- A silent server is given up after 10 seconds
+- A GitHub release publishes the npm package with provenance
+
 ## 0.2.0
 
 - `npx wasihacked root@server`: check a server without an AI agent. It prints the signals, the latest events, the keys and logins to recognise, and what could not be checked. It gives no verdict

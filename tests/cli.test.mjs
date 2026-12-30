@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { CODES, parse, render } from '../bin/wasihacked.mjs'
+import { CODES, compare, failures, parse, render } from '../bin/wasihacked.mjs'
 
 const collector = readFileSync('skills/wasihacked/scripts/collect.sh', 'utf8')
 const cli = (...args) => spawnSync(process.execPath, ['bin/wasihacked.mjs', ...args], { encoding: 'utf8' })
@@ -37,6 +37,36 @@ test('every finding code has a title here and an entry in the reference', () => 
   assert.deepEqual([...codes].filter((c) => !CODES[c]), [])
   assert.deepEqual([...codes].filter((c) => !reference.includes(`\`${c}\``) && c !== 'NOT_ROOT'), [])
   assert.deepEqual(Object.keys(CODES).filter((c) => !codes.has(c)), [])
+})
+const F = (sev, code, source, detail) => `FINDING | ${sev} | ${code} | ${source} | ${detail}`
+const KEYS = '== SSH AUTHORIZED KEYS (x)'
+test('a known signal stays known when process and container numbers change', () => {
+  const run = (pid, id, task) => parse(report(F('HIGH', 'PROC_TMP_EXE', `/proc/${pid}`, `x; pid=${pid} ppid=1 user=a exe=/tmp/a cmd=a`),
+    F('MEDIUM', 'CONTAINER_HOST_ROOT', `docker inspect ${id}`, `container /agent.1.${task} (img) mounts the whole host filesystem`)))
+  assert.deepEqual(compare(run(5, 'a'.repeat(12), 'x'.repeat(25)), run(77, 'b'.repeat(12), 'y'.repeat(25))).findings, [])
+})
+test('another program or path is new', () => {
+  const run = (exe) => parse(report(F('HIGH', 'PROC_TMP_EXE', '/proc/5', `x; pid=5 ppid=1 user=a exe=${exe} cmd=a`)))
+  assert.equal(compare(run('/tmp/a'), run('/tmp/b')).findings.length, 1)
+})
+test('a new SSH key stops CI, a new login address does not', () => {
+  const old = parse(report(KEYS, '| /root/.ssh/authorized_keys #1 256 SHA256:aaa me (ED25519)'))
+  const now = parse(report(KEYS, '| /root/.ssh/authorized_keys #1 256 SHA256:bbb x (ED25519)', '| /root/.ssh/authorized_keys #2 256 SHA256:aaa me (ED25519)', '== LOGINS', '| accepted: user=root from=192.0.2.1 method=publickey count=1'))
+  const changes = compare(old, now)
+  assert.equal(changes.logins.length, 1)
+  assert.deepEqual(failures(now, 'MEDIUM', changes).length, 1)
+  assert.match(failures(now, 'MEDIUM', changes)[0], /New SSH key.*bbb/)
+  assert.deepEqual(failures(now, 'HIGH', changes), [])
+})
+test('levels, and a check without root never passes', () => {
+  const r = parse(report(F('MEDIUM', 'SSH_RC', 'a', 'b')))
+  assert.equal(failures(r, 'MEDIUM').length, 1)
+  assert.equal(failures(r, 'HIGH').length, 0)
+  assert.equal(failures(parse(report(F('LOW', 'NOT_ROOT', 'collector', 'x'))), 'HIGH').length, 1)
+})
+test('a missing or wrong baseline is an error, not a pass', () => {
+  for (const file of ['/nonexistent.json', 'package.json', 'README.md']) assert.equal(cli('--baseline', file, 'a').status, 2)
+  assert.equal(cli('--fail-on', 'all', 'a').status, 2)
 })
 test('rejects option injection and extra hosts', () => {
   for (const args of [['-oProxyCommand=x'], ['a', 'b'], ['a;b'], ['--local', 'a'], ['--days', '1;id', 'a']]) assert.equal(cli(...args).status, 2, args.join(' '))
