@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # wasihacked collector: read-only compromise triage for Debian/Ubuntu.
-# Writes only to stdout/stderr. MIT license.
+# Writes only to stdout/stderr. No here-strings: some bash versions back them with a file in /tmp. MIT license.
 #
 #   collect.sh [--days N] [--quick]   masked report
 #   collect.sh --evidence             raw .tar.gz on stdout (UNMASKED, never show it to a model)
 #   collect.sh --mask                 filter: mask secrets on stdin
 
-VERSION=0.1.0
+VERSION=0.2.0
 unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV ENV CDPATH GREP_OPTIONS
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH LC_ALL=C
@@ -177,7 +177,7 @@ scan_ssh_keys() {
   [[ -f /etc/ssh/sshrc ]] && finding MEDIUM SSH_RC /etc/ssh/sshrc "script runs on every SSH login"
 
   while IFS= read -r cfg; do
-    read -r key line <<<"$cfg"
+    read -r key line < <(printf '%s\n' "$cfg")
     if [[ ${key,,} == authorizedkeyscommand && ${line,,} != none ]]; then
       finding MEDIUM SSH_KEYS_COMMAND /etc/ssh/sshd_config "AuthorizedKeysCommand $line"
     elif [[ ${key,,} == authorizedkeysfile ]]; then
@@ -206,7 +206,7 @@ scan_ssh_keys() {
       [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
       n=$((n + 1))
       fp=
-      have ssh-keygen && fp=$(ssh-keygen -lf /dev/stdin <<<"$line" 2>/dev/null)
+      have ssh-keygen && fp=$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null)
       [[ -n $fp ]] || fp="(no fingerprint) ${line: -60}"
       show "$f #$n $fp"
       [[ $line == *command=* ]] && show "  options: ${line%%ssh-*}"
@@ -276,7 +276,7 @@ proc_info() { # sets P_*; fails if the process is gone
   [[ -n $st ]] || return 1
   P_COMM=${st#*\(}; P_COMM=${P_COMM%\)*}
   rest=${st##*) }
-  read -ra a <<<"$rest"
+  read -ra a < <(printf '%s\n' "$rest")
   # Bash arithmetic runs $(...) inside its operands, so only digits may reach it.
   [[ ${a[1]-} =~ ^[0-9]+$ && ${a[19]-} =~ ^[0-9]+$ ]] || return 1
   P_PPID=${a[1]}
@@ -689,12 +689,12 @@ scan_logins() {
   # One line out per line in, even for a bad timestamp, or later events would shift.
   while IFS= read -r d; do dates+=("$d"); done < <(
     for line in "${recs[@]}"; do
-      IFS=$'\t' read -r kind first last _ <<<"$line"
+      IFS=$'\t' read -r kind first last _ < <(printf '%s\n' "$line")
       case $kind in A) printf '%s\n%s\n' "$first" "$last" ;; E) printf '%s\n' "$first" ;; esac
     done | while IFS= read -r d; do date -d "$d" +%s 2>/dev/null || echo; done)
   local i=0 e1 e2
   for line in "${recs[@]}"; do
-    IFS=$'\t' read -r kind first last count fails user ip method fp <<<"$line"
+    IFS=$'\t' read -r kind first last count fails user ip method fp < <(printf '%s\n' "$line")
     case $kind in
       A)
         e1=${dates[i]-}; e2=${dates[i+1]-}; i=$((i + 2))
@@ -847,7 +847,7 @@ scan_docker() {
   if ! out=$(limited 15 docker ps -aq --no-trunc 2>/dev/null); then
     coverage docker skipped "docker daemon not reachable"; return
   fi
-  [[ -n $out ]] && mapfile -t ids <<<"$out"
+  [[ -n $out ]] && mapfile -t ids < <(printf '%s\n' "$out")
   while IFS=$'\t' read -r id name image created priv pid mounts cmd; do
     [[ -n $id ]] || continue
     n=$((n + 1))

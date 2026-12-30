@@ -29,6 +29,7 @@ General checks:
 | Code | Innocent explanation | What settles it |
 |---|---|---|
 | `LD_PRELOAD_FILE` | Rare: some monitoring or hardening products | `dpkg -S` on the library. If unowned, output of `ps`, `ls`, `ss` and this collector may be false |
+| `LD_PRELOAD_ENV` | Rare: a memory allocator set for all users | `dpkg -S` on the library in `/etc/environment` |
 | `KMOD_HIDDEN` | A module unloading at that moment | Repeat. If it stays, assume a kernel rootkit and stop trusting the live host |
 
 "Out-of-tree or unsigned module" is context only: DKMS, NVIDIA, ZFS and VM guests all cause it.

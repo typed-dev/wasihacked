@@ -1,7 +1,16 @@
 {
   "name": "wasihacked",
-  "owner": { "name": "wasihacked contributors" },
+  "description": "Break-in investigation skill for Linux servers",
+  "owner": {
+    "name": "typed-dev",
+    "url": "https://github.com/typed-dev"
+  },
   "plugins": [
-    { "name": "wasihacked", "source": "./", "description": "Was my Linux server hacked? Read-only evidence, a timeline and an honest verdict." }
+    {
+      "name": "wasihacked",
+      "description": "Was my Linux server hacked? Read-only evidence, a timeline and an honest verdict.",
+      "source": "./",
+      "category": "security"
+    }
   ]
 }

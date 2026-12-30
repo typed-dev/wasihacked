@@ -27,7 +27,7 @@ False alarms and missed traces help most. You do not need to write code: an issu
 ## Running the tests
 
 ```bash
-bash tests/run.sh                        # everything, needs Docker
+bash tests/run.sh                        # everything, needs Docker and Node.js
 bash tests/run.sh lint clean:debian:12   # selected scenarios
 ```
 

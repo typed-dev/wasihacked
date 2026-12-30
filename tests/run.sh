@@ -91,6 +91,7 @@ MEDIUM \| PROMPT_INJECTION \| /etc/cron.d/logsync
 LOW \| NET_ODD_PORT .*127.0.0.1:4444
 X
   has "$o" '^TIMELINE .*new user: name=sysd'
+  hasnt "$o" 'no fingerprint'
   has "$o" '^\| ESTAB out 127.0.0.1 -> 127.0.0.1:4444 .*comm=bash count=1'
   has "$o" '^TIMELINE .*first accepted SSH login in logs: root from 192.0.2.66'
   hasnt "$o" 'accepted: .*from=8.8.8.8'
@@ -196,11 +197,37 @@ t_systemd() { # a booted system: real units, timers, journal and an SSH login
   [[ ! -s $o.err ]] || fail "stderr: $(head -5 "$o.err")"
 }
 
+t_cli() { # unit tests, then the real command over real SSH into the hacked lab, still without a network
+  local o=$OUT/cli n=$RUN-cli-lab opts
+  node --test tests/cli.test.mjs >"$o.unit" 2>&1 || { fail "unit tests"; cat "$o.unit"; }
+  start wasihacked-lab:compromised-ubuntu-24.04 cli-lab || return
+  ssh-keygen -q -t ed25519 -N '' -C lab -f "$o.key"
+  docker exec -i "$n" bash -c 'mkdir -p /run/sshd; cat >>/root/.ssh/authorized_keys' <"$o.key.pub"
+  opts=(-F /dev/null -i "$o.key" -o "ProxyCommand=docker exec -i $n /usr/sbin/sshd -i" -o StrictHostKeyChecking=no
+     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes)
+  node bin/wasihacked.mjs --save "$o.full" root@web1 -- "${opts[@]}" >"$o" || fail "cli exit code"
+  has "$o" '^Strong signs of a break-in: [0-9]+ to verify'
+  has "$o" '  Second root account'
+  has "$o" '  key    /root/.ssh/authorized_keys #1 256 SHA256:.*mdrfckr'
+  has "$o" 'new user: name=sysd'
+  has "$o" '  login  user=root from=192.0.2.66'
+  hasnt "$o" 'lab-secret'
+  has "$o.full" '^END wasihacked'
+  node bin/wasihacked.mjs --quick --json root@web1 -- "${opts[@]}" | node -e '
+    const r = JSON.parse(require("fs").readFileSync(0)); process.exit(r.complete && r.findings.length > 20 ? 0 : 1)' || fail "json"
+  node bin/wasihacked.mjs --evidence "$o.tgz" root@web1 -- "${opts[@]}" >"$o.sum" 2>/dev/null || fail "evidence"
+  [[ $(cut -c1-64 "$o.sum") == "$(shasum -a 256 "$o.tgz" | cut -c1-64)" ]] || fail "evidence checksum"
+  tar -tzf "$o.tgz" | grep -c running-binaries >/dev/null || fail "evidence has no binaries"
+  node bin/wasihacked.mjs --evidence "$o.tgz" root@web1 -- "${opts[@]}" >/dev/null 2>&1 && fail "overwrote an existing file"
+  node bin/wasihacked.mjs root@web1 -- -F /dev/null -o "ProxyCommand=false" >/dev/null 2>&1 && fail "failed connection reported as success"
+}
+
 ALL=(lint mask minimal syslog_time docker clean:ubuntu:24.04 clean:ubuntu:22.04 clean:debian:12
-     compromised:ubuntu:24.04 compromised:debian:12 hostile_names systemd)
+     compromised:ubuntu:24.04 compromised:debian:12 hostile_names systemd cli)
 (( $# )) && ALL=("$@")
 
 # Shared layers first; parallel builds would otherwise repeat the apt step.
+[[ " ${ALL[*]} " == *" cli "* ]] && build compromised ubuntu:24.04 &
 for b in ubuntu:24.04 ubuntu:22.04 debian:12; do
   [[ " ${ALL[*]} " == *"$b"* || $b != ubuntu:22.04 ]] && build clean "$b" &
 done
@@ -222,5 +249,5 @@ for t in "${ALL[@]}"; do
   if [[ -s $OUT/log.$t ]]; then bad=1; echo "not ok $t ($(cat "$OUT/sec.$t"))"; sed 's/^/    /' "$OUT/log.$t"
   else echo "ok $t ($(cat "$OUT/sec.$t"))"; fi
 done
-[[ -n ${KEEP-} ]] && mkdir -p "$KEEP" && cp "$OUT"/{names,docker,systemd} "$OUT"/{bad,clean}-*[0-9] "$KEEP"/ 2>/dev/null
+[[ -n ${KEEP-} ]] && mkdir -p "$KEEP" && cp "$OUT"/{names,docker,systemd,cli} "$OUT"/{bad,clean}-*[0-9] "$KEEP"/ 2>/dev/null
 exit $bad

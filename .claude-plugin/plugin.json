@@ -1,7 +1,19 @@
 {
   "name": "wasihacked",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Was my Linux server hacked? Read-only evidence, a timeline and an honest verdict.",
+  "author": {
+    "name": "typed-dev",
+    "url": "https://github.com/typed-dev"
+  },
+  "homepage": "https://github.com/typed-dev/wasihacked",
+  "repository": "https://github.com/typed-dev/wasihacked",
   "license": "MIT",
-  "keywords": ["security", "incident-response", "forensics", "linux", "vps"]
+  "keywords": [
+    "security",
+    "incident-response",
+    "forensics",
+    "linux",
+    "vps"
+  ]
 }

@@ -1,0 +1,39 @@
+{
+  "name": "wasihacked",
+  "version": "0.2.0",
+  "description": "Was my Linux server hacked? Checks an Ubuntu or Debian server over SSH for signs of a break-in. Read-only, no dependencies.",
+  "keywords": [
+    "security",
+    "incident-response",
+    "forensics",
+    "dfir",
+    "linux",
+    "vps",
+    "server",
+    "malware",
+    "ssh",
+    "agent-skill"
+  ],
+  "homepage": "https://github.com/typed-dev/wasihacked#readme",
+  "bugs": "https://github.com/typed-dev/wasihacked/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/typed-dev/wasihacked.git"
+  },
+  "license": "MIT",
+  "author": "typed-dev (https://github.com/typed-dev)",
+  "type": "module",
+  "bin": {
+    "wasihacked": "bin/wasihacked.mjs"
+  },
+  "files": [
+    "bin",
+    "skills/wasihacked/scripts/collect.sh"
+  ],
+  "engines": {
+    "node": ">=18.3"
+  },
+  "scripts": {
+    "test": "node --test tests/cli.test.mjs"
+  }
+}

@@ -1,0 +1,18 @@
+# Changelog
+
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org).
+
+## 0.2.0
+
+- `npx wasihacked root@server`: check a server without an AI agent. It prints the signals, the latest events, the keys and logins to recognise, and what could not be checked. It gives no verdict
+- `--evidence FILE` saves logs and running binaries to your computer and prints the checksum
+- The collector no longer uses here-strings, which some bash versions back with a short-lived file in `/tmp`
+
+## 0.1.0
+
+First version.
+
+- Investigation skill with three verdicts, confidence levels and a report template
+- Read-only collector for Ubuntu and Debian, with secret masking and a timeline
+- Evidence archive that includes deleted binaries of running processes
+- Hacked and clean lab servers on Ubuntu 22.04, 24.04 and Debian 12

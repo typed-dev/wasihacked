@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/typed-dev/wasihacked/security/advisories/new
+    about: Please report vulnerabilities privately.
