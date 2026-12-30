@@ -1,0 +1,21 @@
+name: Missed trace
+description: A sign of a break-in was not reported
+labels: [missed-trace]
+body:
+  - type: textarea
+    id: trace
+    attributes:
+      label: What was missed?
+      description: Describe the trace and where it was. Do not attach malware or unmasked logs.
+    validations: { required: true }
+  - type: textarea
+    id: coverage
+    attributes:
+      label: COVERAGE lines from the report
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: lab
+    attributes:
+      label: Harmless way to reproduce it
+      description: For example, a renamed copy of sleep. Leave empty if you have none.

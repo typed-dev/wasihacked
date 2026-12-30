@@ -101,6 +101,10 @@ Other scenarios cover hostile file and process names, secret masking, a server b
 
 ## Contributing
 
-False alarms and missed traces are the most useful reports. Please remove private data, and add a harmless imitation to `tests/lab` if you can. Never send live malware. For a security problem in the tool itself, see [SECURITY.md](SECURITY.md).
+False alarms and missed traces are the most useful reports. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report one safely and how to add a check. For a security problem in the tool itself, see [SECURITY.md](SECURITY.md).
 
-[MIT](LICENSE)
+## License
+
+[MIT](LICENSE). You may use, change and share it, also commercially, as long as the copyright and license notice stays with it. It comes without any warranty.
+
+Use it only on servers you own or are authorised to investigate.

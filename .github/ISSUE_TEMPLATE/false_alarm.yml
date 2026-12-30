@@ -1,0 +1,23 @@
+name: False alarm
+description: Something normal was reported as suspicious
+labels: [false-alarm]
+body:
+  - type: textarea
+    id: finding
+    attributes:
+      label: Finding line
+      description: Copy the FINDING line. Remove IP addresses, host names, user names and container names.
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: normal
+    attributes:
+      label: Why is it normal?
+      description: Which program or setup causes it?
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Ubuntu 24.04, x86-64
+    validations: { required: true }
