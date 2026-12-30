@@ -6,7 +6,7 @@
 #   collect.sh --evidence             raw .tar.gz on stdout (UNMASKED, never show it to a model)
 #   collect.sh --mask                 filter: mask secrets on stdin
 
-VERSION=0.3.0
+VERSION=0.4.0
 unset LD_PRELOAD LD_LIBRARY_PATH BASH_ENV ENV CDPATH GREP_OPTIONS
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH LC_ALL=C
@@ -15,6 +15,7 @@ IFS=$' \t\n'
 DAYS=14
 QUICK=0
 MODE=report
+PROGRESS=0
 
 # ---------------------------------------------------------------- output filter
 
@@ -67,6 +68,8 @@ flat() { # result in REPLY: one line, bounded
   REPLY=${REPLY//$'\t'/ }
   REPLY=${REPLY//[[:cntrl:]]/?}
 }
+# For the command-line tool. Not on stdout: it would land inside the filtered report.
+step() { (( ! PROGRESS )) || printf '# step %s\n' "$1" >&3; }
 section() { printf '\n== %s\n' "$1"; }
 show() { flat "$1"; printf '| %s\n' "$REPLY"; }
 finding() { # severity code source detail; untrusted text stays in the last field
@@ -888,16 +891,16 @@ report() {
   show "os=$os kernel=$(uname -r) uid=$EUID window_days=$DAYS"
   (( EUID == 0 )) || finding LOW NOT_ROOT collector "ran without root, so most checks are incomplete"
 
-  scan_preload_kernel
-  scan_processes
-  scan_hidden_pids
-  scan_network
-  scan_accounts
-  scan_ssh_keys
-  scan_persistence
-  scan_logins
-  scan_files
-  scan_docker
+  step 'the kernel'; scan_preload_kernel
+  step 'processes'; scan_processes
+  step 'hidden processes'; scan_hidden_pids
+  step 'connections'; scan_network
+  step 'accounts'; scan_accounts
+  step 'SSH keys'; scan_ssh_keys
+  step 'cron and services'; scan_persistence
+  step 'logins'; scan_logins
+  step 'system files'; scan_files
+  step 'Docker'; scan_docker
 
   section "FINDINGS (signals to verify, not a verdict)"
   for key in HIGH MEDIUM LOW; do
@@ -961,6 +964,7 @@ main() {
     case $1 in
       --days) DAYS=${2-}; [[ $DAYS =~ ^[1-9][0-9]{0,3}$ ]] || { echo "--days needs a number" >&2; exit 2; }; shift ;;
       --quick) QUICK=1 ;;
+      --progress) PROGRESS=1 ;;
       --evidence) MODE=evidence ;;
       -h|--help) MODE=help ;;
       *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -975,6 +979,7 @@ main() {
   fi
   renice -n 10 $$ >/dev/null 2>&1
   if [[ $MODE == evidence ]]; then evidence; exit; fi
+  exec 3>&2
   [[ -n ${WASIHACKED_DEBUG-} ]] || exec 2>/dev/null
   report | filter
   exit "${PIPESTATUS[1]}"

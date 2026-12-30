@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import net from 'node:net'
 import test from 'node:test'
-import { CODES, compare, failures, parse, render } from '../bin/wasihacked.mjs'
+import { CODES, compare, connects, explain, explainSsh, failures, parse, render } from '../bin/wasihacked.mjs'
 
 const collector = readFileSync('skills/wasihacked/scripts/collect.sh', 'utf8')
 const cli = (...args) => spawnSync(process.execPath, ['bin/wasihacked.mjs', ...args], { encoding: 'utf8' })
@@ -67,6 +68,21 @@ test('levels, and a check without root never passes', () => {
 test('a missing or wrong baseline is an error, not a pass', () => {
   for (const file of ['/nonexistent.json', 'package.json', 'README.md']) assert.equal(cli('--baseline', file, 'a').status, 2)
   assert.equal(cli('--fail-on', 'all', 'a').status, 2)
+})
+test('explains the example host, closed ports and SSH errors', async () => {
+  const r = cli('root@example.com')
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /only an example/)
+  const s = net.createServer().listen(0, '127.0.0.1')
+  await new Promise((done) => s.once('listening', done))
+  const { port } = s.address()
+  await new Promise((done) => s.close(done))
+  assert.match(explain(await connects('127.0.0.1', port, 1000), 'h', port), /refused/)
+  assert.match(explain('ETIMEDOUT', 'h', 22), /did not answer in 10 seconds/)
+  assert.match(explain('ENOTFOUND', 'h', 22), /cannot find h/)
+  assert.match(explainSsh('u@h: Permission denied (publickey).', 'u@h'), /login was refused/)
+  assert.match(explainSsh('Host key verification failed.', 'u@h'), /not trusted yet/)
+  assert.match(explainSsh('WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.', 'u@h'), /has changed/)
 })
 test('rejects option injection and extra hosts', () => {
   for (const args of [['-oProxyCommand=x'], ['a', 'b'], ['a;b'], ['--local', 'a'], ['--days', '1;id', 'a']]) assert.equal(cli(...args).status, 2, args.join(' '))

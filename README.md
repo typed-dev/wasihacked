@@ -37,15 +37,18 @@
 No AI agent needed. You need Node.js and SSH access to the server:
 
 ```bash
-npx wasihacked root@example.com
+npx wasihacked root@YOUR_SERVER
 ```
 
-It reads the server and prints the signs of a break-in, the latest events, the keys and logins you should recognise, and what it could not check. It changes nothing. SSH options go after `--`, as in `npx wasihacked deploy@example.com -- -p 2222`. A user without passwordless `sudo` gets an incomplete result.
+It reads the server and prints the signs of a break-in, the latest events, the keys and logins you should recognise, and what it could not check. It changes nothing.
+
+- **Not root?** It asks for your `sudo` password, sends it over SSH and does not save it. If the server is hacked, the attacker may see that password, so change it from another machine afterwards. Press Enter to go on without it and get an incomplete result.
+- **SSH options** go after `--`: `npx wasihacked deploy@YOUR_SERVER -- -p 2222`
 
 Found something? Save the evidence before you touch anything:
 
 ```bash
-npx wasihacked --evidence evidence.tar.gz root@example.com
+npx wasihacked --evidence evidence.tar.gz root@YOUR_SERVER
 ```
 
 `--save FILE` keeps the full report, `--json` prints it for scripts.
@@ -55,8 +58,8 @@ npx wasihacked --evidence evidence.tar.gz root@example.com
 Save a result you have reviewed, then let a scheduled job stop when something new appears:
 
 ```bash
-npx wasihacked --json root@example.com > baseline.json
-npx wasihacked --baseline baseline.json --fail-on medium root@example.com
+npx wasihacked --json root@YOUR_SERVER > baseline.json
+npx wasihacked --baseline baseline.json --fail-on medium root@YOUR_SERVER
 ```
 
 Known signals pass. A new signal, or a new SSH key, ends with exit code 1. If the check cannot run, the exit code is 2. New login addresses are shown but do not stop the job.
@@ -67,7 +70,7 @@ Known signals pass. A new signal, or a new SSH key, ends with exit code 1. If th
 A root key in CI is a risk of its own, so limit it. Copy the collector to the server and allow the key to run nothing else:
 
 ```bash
-scp skills/wasihacked/scripts/collect.sh root@example.com:/usr/local/lib/wasihacked-collect.sh
+scp skills/wasihacked/scripts/collect.sh root@YOUR_SERVER:/usr/local/lib/wasihacked-collect.sh
 ```
 
 ```
@@ -91,11 +94,11 @@ jobs:
       - uses: actions/checkout@v7
       - env:
           SSH_KEY: ${{ secrets.WASIHACKED_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.WASIHACKED_KNOWN_HOSTS }} # output of: ssh-keyscan example.com, checked by you
+          KNOWN_HOSTS: ${{ secrets.WASIHACKED_KNOWN_HOSTS }} # output of: ssh-keyscan YOUR_SERVER, checked by you
         run: |
           install -m 700 -d ~/.ssh
           (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519; printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts)
-          npx --yes wasihacked@0.3.0 --baseline baseline.json --fail-on medium root@example.com
+          npx --yes wasihacked@0.4.0 --baseline baseline.json --fail-on medium root@YOUR_SERVER
 ```
 
 **Use a private repository.** The log and `baseline.json` contain host names, IP addresses and key names.
@@ -111,7 +114,7 @@ The command shows signals. The agent skill investigates them, looks for innocent
 npx skills add typed-dev/wasihacked
 ```
 
-> **You:** My VPS has been at 100% CPU since yesterday. Was I hacked? It's `ssh root@example.com`.
+> **You:** My VPS has been at 100% CPU since yesterday. Was I hacked? It's `ssh root@YOUR_SERVER`.
 >
 > **Agent:** **Verdict: COMPROMISED** (confidence: high)
 >
@@ -152,7 +155,7 @@ cp -R wasihacked/skills/wasihacked ~/.cursor/skills/    # Cursor
 Without Node.js, the collector alone:
 
 ```bash
-ssh -a -x root@example.com 'bash -s' < skills/wasihacked/scripts/collect.sh > report.txt
+ssh -a -x root@YOUR_SERVER 'bash -s' < skills/wasihacked/scripts/collect.sh > report.txt
 ```
 </details>
 
@@ -208,7 +211,7 @@ This is a first look, not a replacement for an incident response team. If money,
 ## Tests
 
 ```bash
-bash tests/run.sh    # needs Docker and Node.js
+bash tests/run.sh    # needs Docker, Node.js and Python 3
 ```
 
 The lab builds a "hacked" server with **no malicious code**: the miner is a renamed `sleep`, the reverse shell talks to a silent listener inside the same container, and there is no network. A second, busy but honest server has the things that often cause false alarms: tools in dot directories, `curl` in cron, an upgraded running binary, failed logins from the internet. It must produce no HIGH or MEDIUM findings.

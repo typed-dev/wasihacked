@@ -2,13 +2,15 @@
 // Runs the read-only collector over SSH and prints its signals. It never gives a verdict: that takes judgement.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createWriteStream, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const COLLECTOR = new URL('../skills/wasihacked/scripts/collect.sh', import.meta.url)
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const MAX_OUTPUT = 5_000_000
+const CONNECT_SECONDS = 10
 
 const HELP = `wasihacked ${version}: was my Linux server hacked?
 
@@ -31,8 +33,8 @@ Options
   -v, --version
 
 Examples
-  npx wasihacked root@example.com
-  npx wasihacked deploy@example.com -- -p 2222 -i ~/.ssh/key
+  npx wasihacked root@203.0.113.10
+  npx wasihacked deploy@my-server -- -p 2222 -i ~/.ssh/key
 
 Exit codes: 0 done, 1 stopped by --fail-on, 2 the check could not run.
 It only reads. Use it on servers you own or may investigate.`
@@ -218,38 +220,198 @@ function group(items) { // Map.groupBy needs Node 21
   return m
 }
 
-function run(cmd, args, input) {
+function progress() {
+  const live = process.stderr.isTTY
+  const frames = '|/-\\'
+  let text = '', tick = 0, timer = null
+  const wipe = () => { if (live && timer) process.stderr.write('\r\u001b[K') }
+  const draw = () => process.stderr.write(`\r\u001b[K${frames[tick++ % frames.length]} ${text}`)
+  return {
+    // Plain line: ssh may ask for a password or a host key right after it.
+    say(line) { if (live) { this.stop(); console.error(line) } },
+    step(next) { text = next; if (live) { timer ??= setInterval(draw, 120); draw() } },
+    log(line) { wipe(); console.error(line) },
+    stop() { wipe(); clearInterval(timer); timer = null },
+  }
+}
+
+function askHidden(question) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'inherit'] })
-    let out = ''
-    child.stdout.setEncoding('utf8').on('data', (d) => { out += d; if (out.length > MAX_OUTPUT) child.kill() })
-    child.stdin.on('error', () => {}).end(input)
-    child.on('error', (e) => reject(e.code === 'ENOENT' ? new Error(`${cmd} not found`) : e)).on('close', (code) => resolve({ code, out }))
+    const { stdin, stderr } = process
+    // Echo goes off before the question appears, or a fast paste would show.
+    stdin.setRawMode(true); stderr.write(question); stdin.setEncoding('utf8'); stdin.resume()
+    let value = ''
+    const finish = (fn) => { stdin.setRawMode(false); stdin.pause(); stdin.off('data', read); stderr.write('\n'); fn() }
+    const read = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === '\r' || ch === '\n') return finish(() => resolve(value))
+        if (ch === '\u0003' || ch === '\u0004') return finish(() => reject(new Error('cancelled')))
+        if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1)
+        else if (ch >= ' ') value += ch
+      }
+    }
+    stdin.on('data', read)
   })
 }
 
-function saveEvidence(cmd, args, input, file) {
+// Runs in bash on the server whatever the login shell is, so it must not contain single quotes.
+// The password is tried once on its own. In the real run everything before "#start" is dropped,
+// so a password that sudo did not ask for is never executed as a command.
+const remote = (args) => {
+  const run = `exec bash -s -- ${args.join(' ')}`
+  return `bash -c '
+if [ "$(id -u)" = 0 ]; then echo "# auth root"; ${run}; fi
+if ! command -v sudo >/dev/null 2>&1; then echo "# auth none"; ${run}; fi
+if sudo -n true 2>/dev/null; then echo "# auth sudo"; exec sudo -n ${run.slice(5)}; fi
+echo "# auth password"
+while IFS= read -r p && [ -n "$p" ]; do
+  if printf "%s\\n" "$p" | sudo -k -S -p "" true >/dev/null 2>&1; then
+    echo "# auth ok"
+    { printf "%s\\n#start\\n" "$p"; unset p; exec cat; } |
+      sudo -k -S -p "" bash -c "while IFS= read -r l; do [ \\"\\$l\\" = \\"#start\\" ] && break; done; ${run}"
+    exit
+  fi
+  echo "# auth wrong"
+done
+echo "# auth none"; ${run}
+'`
+}
+
+function capture(cmd, args) {
   return new Promise((resolve, reject) => {
-    const out = createWriteStream(file, { flags: 'wx', mode: 0o600 })
-    out.once('error', (e) => reject(e.code === 'EEXIST' ? new Error(`${file} already exists`) : e))
-    out.once('open', () => {
-      const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'inherit'] })
-      const hash = createHash('sha256')
-      let size = 0
-      child.stdout.on('data', (d) => { hash.update(d); size += d.length }).pipe(out)
-      child.stdin.on('error', () => {}).end(input)
-      const failed = (message) => { rmSync(file, { force: true }); reject(new Error(message)) }
-      child.on('error', (e) => failed(e.code === 'ENOENT' ? `${cmd} not found` : e.message))
-      let code
-      child.on('exit', (c) => { code = c })
-      out.on('finish', () => (code || !size ? failed(`evidence was not saved (exit ${code})`) : resolve({ size, sha256: hash.digest('hex') })))
+    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] })
+    let out = ''
+    child.stdout.setEncoding('utf8').on('data', (d) => { out += d })
+    child.on('error', (e) => reject(e.code === 'ENOENT' ? new Error(`${cmd} is not installed`) : e)).on('close', () => resolve(out))
+  })
+}
+
+// Talks to the server until the collector starts, then passes its raw output to sink(chunk, stdout).
+function session([cmd, args], script, ui, { user, first, sink }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    let started = false, head = Buffer.alloc(0), errors = '', errRest = '', tries = 0, asking = false
+    const start = () => { started = true; ui.step(first); child.stdin.end(script) }
+    const password = async (retry) => {
+      ui.stop()
+      if (!process.stdin.isTTY || !process.stderr.isTTY || ++tries > 3) return child.stdin.write('\n')
+      if (retry) console.error('sudo refused. Wrong password, or this user may not use sudo.')
+      else console.error(`Root access is needed for a full result. If this server is hacked, the attacker may see the password you type:\ndo not use it anywhere else, and change it from another machine afterwards. It is sent over SSH and not saved.`)
+      child.stdin.write(`${await askHidden(`sudo password for ${user} (Enter to go on without it): `)}\n`)
+      ui.step('Checking the password')
+    }
+    const onAuth = (auth) => {
+      if (auth === 'password' || auth === 'wrong') {
+        if (asking) return
+        asking = true
+        password(auth === 'wrong').then(() => { asking = false }, (e) => { child.kill(); reject(e) })
+      } else {
+        if (auth === 'none') ui.log('No root access: the result will be incomplete.')
+        start()
+      }
+    }
+    child.stdout.on('data', (d) => {
+      if (started) return sink(d, child.stdout, true)
+      head = Buffer.concat([head, d])
+      for (let i; !started && (i = head.indexOf(10)) >= 0;) {
+        const line = head.subarray(0, i + 1)
+        head = head.subarray(i + 1)
+        const auth = line.toString('latin1').match(/^# auth (root|none|sudo|password|ok|wrong)\n$/)?.[1]
+        if (auth) onAuth(auth)
+        // Login noise, or a key limited to one command, which never asks.
+        else sink(line, child.stdout, false)
+      }
+      if (started && head.length) sink(head, child.stdout, true)
+    })
+    child.stderr.setEncoding('utf8').on('data', (d) => {
+      errors = (errors + d).slice(-4000)
+      const lines = (errRest + d).replaceAll('\r', '').split('\n'); errRest = lines.pop()
+      for (const line of lines) {
+        const step = line.match(/^# step ([A-Za-z ]{1,40})$/)
+        if (step) ui.step(`Checking ${step[1]}`)
+        else if (line.trim() && !line.startsWith('Pseudo-terminal')) ui.log(clean(line))
+      }
+    })
+    child.stdin.on('error', () => {})
+    if (cmd === 'bash') start()
+    child.on('error', (e) => reject(e.code === 'ENOENT' ? new Error(`${cmd} is not installed`) : e)).on('close', (code) => {
+      if (errRest.trim()) ui.log(clean(errRest))
+      resolve({ code, errors })
     })
   })
 }
 
-const remote = (args) => {
-  const bash = `bash -s -- ${args.join(' ')}`
-  return `if [ "$(id -u)" = 0 ]; then exec ${bash}; elif sudo -n true 2>/dev/null; then exec sudo -n ${bash}; else echo "wasihacked: no passwordless sudo, results will be incomplete" >&2; exec ${bash}; fi`
+async function readReport(command, script, ui, user) {
+  let out = ''
+  const { code, errors } = await session(command, script, ui, {
+    user, first: 'Reading the server',
+    sink: (d, stdout) => { out += d.toString('latin1'); if (out.length > MAX_OUTPUT) stdout.destroy() },
+  })
+  return { out, code, errors }
+}
+
+async function saveEvidence(command, script, ui, user, file) {
+  const out = createWriteStream(file, { flags: 'wx', mode: 0o600 })
+  await new Promise((resolve, reject) => out.once('open', resolve).once('error', reject))
+  const hash = createHash('sha256')
+  let size = 0, magic = Buffer.alloc(0)
+  try {
+    const { code, errors } = await session(command, script, ui, {
+      user, first: 'Saving evidence',
+      sink: (d, stdout, started) => {
+        if (!started) return // login noise would corrupt the archive
+        if (magic.length < 2) magic = Buffer.concat([magic, d]).subarray(0, 2)
+        hash.update(d); size += d.length
+        ui.step(`Saving evidence, ${(size / 1e6).toFixed(1)} MB`)
+        if (!out.write(d)) { stdout.pause(); out.once('drain', () => stdout.resume()) }
+      },
+    })
+    if (code === 255 && !size) return { code, errors }
+    if (code || magic.toString('hex') !== '1f8b') throw new Error(`evidence was not saved (exit ${code})`)
+    await new Promise((resolve, reject) => { out.once('error', reject); out.end(resolve) })
+    return { code, errors, size, sha256: hash.digest('hex') }
+  } finally {
+    if (!out.writableFinished) { out.destroy(); rmSync(file, { force: true }) }
+  }
+}
+
+export function connects(host, port, timeout) {
+  return new Promise((resolve) => {
+    const s = net.connect({ host, port, autoSelectFamily: true })
+    const done = (error) => { s.destroy(); resolve(error) }
+    s.setTimeout(timeout, () => done('ETIMEDOUT')).once('connect', () => done(null)).once('error', (e) => done(e.code ?? e.errors?.[0]?.code ?? 'ERROR'))
+  })
+}
+
+export function explain(code, host, port) {
+  const where = `${host}:${port}`
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `cannot find ${host}. Check the address and your connection.`
+  if (code === 'ECONNREFUSED') return `${where} refused the connection. SSH may use another port: add -- -p PORT`
+  if (code === 'ETIMEDOUT') return `${where} did not answer in ${CONNECT_SECONDS} seconds. Check the address, the port, and whether a firewall or VPN is in the way.`
+  return `cannot reach ${where} (${code})`
+}
+
+export function explainSsh(errors, target) {
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED/.test(errors)) return 'the server key has changed. If you did not reinstall the server, stop: someone may be in the middle, or the server was replaced.'
+  if (/Host key verification failed/.test(errors)) return `the server key is not trusted yet. Run "ssh ${target}" once and confirm it.`
+  if (/Permission denied/.test(errors)) return `SSH login was refused. Check that "ssh ${target}" works, or pick a key: -- -i ~/.ssh/key`
+  if (/timed out/i.test(errors)) return 'SSH timed out'
+  return `the SSH connection failed. Check that "ssh ${target}" works.`
+}
+
+async function reach(target, sshArgs, args, ui) {
+  const cfg = await capture('ssh', ['-G', ...sshArgs, target])
+  const get = (name) => cfg.match(new RegExp(`^${name} (.+)$`, 'm'))?.[1]
+  const host = get('hostname')
+  const port = Number(get('port')) || 22
+  ui.say(`Connecting to ${target}${host && !target.endsWith(host) ? ` (${host})` : ''}...`)
+  if (host && [get('proxyjump'), get('proxycommand')].every((v) => !v || v === 'none')) {
+    const problem = await connects(host, port, CONNECT_SECONDS * 1000)
+    if (problem) throw new Error(explain(problem, host, port))
+  }
+  const defaults = ['-o', `ConnectTimeout=${CONNECT_SECONDS}`, '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=8']
+  // Agent and X11 forwarding stay off: a compromised server can abuse them.
+  return { user: host ? `${get('user')}@${host}` : target, command: ['ssh', ['-a', '-x', '-T', ...sshArgs, ...defaults, target, remote(args)]] }
 }
 
 async function main(argv) {
@@ -269,6 +431,7 @@ async function main(argv) {
   const target = positionals[0]
   if (opt.local ? positionals.length || sshArgs.length : positionals.length !== 1) throw new Error('give one server, or --local alone')
   if (target && !/^[A-Za-z0-9_][A-Za-z0-9_.@:-]*$/.test(target)) throw new Error('not a valid host')
+  if (target && /(^|[@.])example\.(com|org|net)$/i.test(target)) throw new Error(`${target} is only an example. Put your own server there, like root@203.0.113.10`)
   if (opt.days !== undefined && !/^[1-9]\d{0,3}$/.test(opt.days)) throw new Error('--days needs a number')
 
   const level = opt['fail-on']?.toUpperCase()
@@ -277,23 +440,25 @@ async function main(argv) {
   // Read first: a broken baseline should not cost a full run.
   const baseline = opt.baseline ? readBaseline(opt.baseline) : null
 
-  const args = opt.evidence ? ['--evidence'] : ['--days', opt.days ?? '14', ...(opt.quick ? ['--quick'] : [])]
-  // Agent and X11 forwarding stay off: a compromised server can abuse them.
-  const [cmd, cmdArgs] = opt.local ? ['bash', ['-s', '--', ...args]] : ['ssh', ['-a', '-x', '-T', ...sshArgs, '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=8', target, remote(args)]]
+  for (const file of [opt.evidence, opt.save]) if (file && existsSync(file)) throw new Error(`${file} already exists`)
+
+  const args = opt.evidence ? ['--evidence'] : ['--progress', '--days', opt.days ?? '14', ...(opt.quick ? ['--quick'] : [])]
   const script = readFileSync(COLLECTOR, 'utf8').replaceAll('\r\n', '\n')
-  const say = (s) => { if (process.stderr.isTTY) console.error(s) }
+  const ui = progress()
+  let result
+  try {
+    const { command, user } = opt.local ? { command: ['bash', ['-s', '--', ...args]] } : await reach(target, sshArgs, args, ui)
+    result = opt.evidence ? await saveEvidence(command, script, ui, user, opt.evidence) : await readReport(command, script, ui, user)
+  } finally { ui.stop() }
+  if (result.code === 255 && !opt.local) throw new Error(explainSsh(result.errors, target))
 
   if (opt.evidence) {
-    say('Saving evidence, this can take a few minutes...')
-    const { size, sha256 } = await saveEvidence(cmd, cmdArgs, script, opt.evidence)
-    console.log(`${sha256}  ${opt.evidence}`)
-    return console.error(`Saved ${(size / 1e6).toFixed(1)} MB. It is not masked and may contain malware: keep it private, do not run anything from it.`)
+    console.log(`${result.sha256}  ${opt.evidence}`)
+    return console.error(`Saved ${(result.size / 1e6).toFixed(1)} MB. It is not masked and may contain malware: keep it private, do not run anything from it.`)
   }
-  say(opt.local ? 'Reading this machine...' : `Reading ${target} over SSH...`)
-  const { code, out } = await run(cmd, cmdArgs, script)
-  const report = parse(out)
-  if (!report.complete) throw new Error(code === 255 ? 'SSH connection failed' : `the collector did not finish (exit ${code})`)
-  if (opt.save) writeFileSync(opt.save, clean(out), { flag: 'wx', mode: 0o600 })
+  const report = parse(result.out)
+  if (!report.complete) throw new Error(`the collector did not finish (exit ${result.code})`)
+  if (opt.save) writeFileSync(opt.save, clean(result.out), { flag: 'wx', mode: 0o600 })
   const changes = baseline && compare(baseline, report)
   if (opt.json) console.log(JSON.stringify({ version, ...report, ...(changes && { changes }) }, null, 2))
   else console.log(render(report, { changes, color: process.stdout.isTTY && !process.env.NO_COLOR, target: opt.local ? 'this machine' : target, width: process.stdout.columns || 150 }))

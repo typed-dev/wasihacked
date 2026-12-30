@@ -28,7 +28,7 @@ Set `S` to this skill's directory and choose a private output directory on the u
 S=<directory of this SKILL.md>; umask 077; D=$(mktemp -d "$HOME/wasihacked-XXXXXX")
 ```
 
-Connect with agent and X11 forwarding off (`ssh -a -x`); a compromised server can abuse a forwarded agent. If `sudo` needs a password, ask the user to run the command themselves; never ask for the password in chat.
+Connect with agent and X11 forwarding off (`ssh -a -x`); a compromised server can abuse a forwarded agent. If `sudo` needs a password, never ask for the password in chat. Ask the user to run `npx wasihacked --save report.txt USER@HOST` in their own terminal, which prompts for it, and read the saved file. Warn that a hacked server can read that password.
 
 ## 2. Preserve
 

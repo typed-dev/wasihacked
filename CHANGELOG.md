@@ -2,6 +2,13 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org).
 
+## 0.4.0
+
+- Asks for the `sudo` password when the server needs one, with a warning that a hacked server can read it. Works with `--evidence` too
+- Shows what it is checking
+- Explains a wrong address, a closed port, a changed server key or a refused login
+- Notices an existing output file before the check, not after it
+
 ## 0.3.0
 
 - `--fail-on LEVEL` for CI: exit code 1 on a signal of that level or higher. A check without root never passes
