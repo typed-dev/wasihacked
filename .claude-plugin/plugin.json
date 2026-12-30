@@ -1,0 +1,7 @@
+{
+  "name": "wasihacked",
+  "version": "0.1.0",
+  "description": "Was my Linux server hacked? Read-only evidence, a timeline and an honest verdict.",
+  "license": "MIT",
+  "keywords": ["security", "incident-response", "forensics", "linux", "vps"]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "wasihacked",
+  "owner": { "name": "wasihacked contributors" },
+  "plugins": [
+    { "name": "wasihacked", "source": "./", "description": "Was my Linux server hacked? Read-only evidence, a timeline and an honest verdict." }
+  ]
+}
