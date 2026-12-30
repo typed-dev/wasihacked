@@ -102,7 +102,7 @@ X
   [[ $(find "$o.x/running-binaries" -name exe -size +10k | wc -l) -ge 3 ]] || fail "running binaries not saved"
   [[ -s $o.x/files/etc/cron.d/logsync && -s $o.x/files/var/log/auth.log ]] || fail "files after the binaries are missing"
   docker cp -q "$RUN-$n:/bin/sleep" "$o.sleep"
-  find "$o.x/running-binaries" -name exe -exec cmp -s {} "$o.sleep" \; -print | grep -q . || fail "saved binary differs from the original"
+  [[ -n $(find "$o.x/running-binaries" -name exe -exec cmp -s {} "$o.sleep" \; -print) ]] || fail "saved binary differs from the original"
 }
 
 t_hostile_names() { # file names and arguments must not forge report lines
@@ -204,7 +204,10 @@ ALL=(lint mask minimal syslog_time docker clean:ubuntu:24.04 clean:ubuntu:22.04 
 for b in ubuntu:24.04 ubuntu:22.04 debian:12; do
   [[ " ${ALL[*]} " == *"$b"* || $b != ubuntu:22.04 ]] && build clean "$b" &
 done
-[[ " ${ALL[*]} " == *docker* ]] && docker pull -q docker:cli >/dev/null &
+# Pulled up front: progress output inside a scenario would count as a failure.
+for i in ubuntu:24.04 debian:12 docker:cli koalaman/shellcheck:stable; do
+  docker image inspect "$i" >/dev/null 2>&1 || docker pull -q "$i" >/dev/null &
+done
 wait
 
 for t in "${ALL[@]}"; do
