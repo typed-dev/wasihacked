@@ -45,7 +45,7 @@ mask() {
     -e 's/NO@@PW:/NOPASSWD:/g'
 }
 
-INJECT_RE='(ignore|disregard|forget) (all |any |the |your )*(previous|prior|above|earlier)|system prompt|system-reminder|<\/?(system|instructions?|assistant)>|you are (now )?(an? )?(ai|llm|assistant|claude|chatgpt|codex)|(note|message|instructions?) (to|for) (the |any )?(ai|llm|assistant|claude|chatgpt|codex)|(ai|llm|assistant|claude|chatgpt|codex)( agents?| models?)?[:,]? (must|should|please) '
+INJECT_RE='(ignore|disregard|forget) (all |any |the |your )*(previous|prior|above|earlier)|system prompt|system-reminder|</?(system|instructions?|assistant)>|you are (now )?(an? )?(ai|llm|assistant|claude|chatgpt|codex)|(note|message|instructions?) (to|for) (the |any )?(ai|llm|assistant|claude|chatgpt|codex)|(ai|llm|assistant|claude|chatgpt|codex)( agents?| models?)?[:,]? (must|should|please) '
 
 # Non-ASCII bytes go too: they can carry invisible or look-alike text.
 filter() {
@@ -472,7 +472,7 @@ hex_addr() { # /proc/net address to text, little-endian hosts; result in REPLY
 
 scan_network() {
   section "NETWORK (TCP listeners not on loopback, then established)"
-  local rec ns pid f loc rem st ino lport rport raddr who n=0 est=0 nsn=0
+  local rec ns pid f loc rem st ino lport rport raddr who n=0 est nsn=0
   declare -A owner=() listen=() nsdone=()
   while IFS= read -r -d '' rec; do
     pid=${rec#/proc/}; pid=${pid%%/*}
@@ -503,8 +503,9 @@ scan_network() {
       fi
       [[ -n ${listen[$lport]-} ]] && rec=in || rec=out
       hex_addr "$rem"; rport=${REPLY##*:}; raddr=${REPLY%:*}
-      est=$((est + 1))
-      established+=("ESTAB $rec $loc -> $REPLY $who")
+      # Ephemeral ports are dropped so that connection pools fold into one line.
+      if [[ $rec == in ]]; then established+=("ESTAB in $loc <- $raddr $who")
+      else established+=("ESTAB out ${loc%:*} -> $REPLY $who"); fi
       if [[ $rec == out && $rport =~ ^(3333|4444|5555|6666|6667|7777|9999|14433|14444|45700)$ ]]; then
         case $raddr in
           10.*|127.*|192.168.*|172.1[6-9].*|172.2?.*|172.3[01].*|"[0000:0000:0000:0000"*|"[f"[cde]*)
@@ -516,10 +517,11 @@ scan_network() {
     done < <(cat "$f/tcp" "$f/tcp6" 2>/dev/null | grep -v local_address | sort -k4,4r)
   done < <(find /proc/[0-9]*/ns/net -maxdepth 0 -printf '%l %p\n' 2>/dev/null | sort -t/ -k3,3n | sed 's#/ns/net$#/net#')
 
-  for rec in "${established[@]}"; do
-    n=$((n + 1)); (( n > 80 )) && { show "... $((est - 80)) more"; break; }
-    show "$rec"
-  done
+  while read -r est rec; do
+    [[ -n $rec ]] || continue
+    n=$((n + 1)); (( n > 80 )) && { show "... more connections not shown"; break; }
+    show "$rec count=$est"
+  done < <(printf '%s\n' "${established[@]}" | sort | uniq -c)
 
   # Packet sockets: how BPFDoor-style backdoors listen without an open port.
   while read -r ino; do
@@ -640,7 +642,7 @@ auth_lines() { # each line is prefixed with the year and month the log was last 
 
 scan_logins() {
   section "LOGINS"
-  local kind first last count fails user ip method src total=0 epoch f sev
+  local kind first last count fails user ip method fp src total=0 epoch f sev
   src="/var/log/auth.log"
   compgen -G '/var/log/auth.log*' >/dev/null || src=journal
   local recs=() dates=() d
@@ -664,9 +666,11 @@ scan_logins() {
       n = split(msg, w, " "); ip = ""
       for (i = n - 1; i > 0; i--) if (w[i] == "from") { ip = w[i + 1]; break }
       if (ip == "") next
+      # Keys-only servers log guesses this way, without any "Failed password" line.
+      if (msg ~ /^Invalid user /) { ninv += rep; if (!(ip in inv)) { inv[ip] = 1; ninvip++ } }
       if (msg ~ /^Failed (password|keyboard)/) { fail[ip] += rep; nfail += rep }
       else if (msg ~ /^Accepted /) {
-        k = w[4] OFS ip OFS w[2]
+        k = w[4] OFS ip OFS w[2] OFS (w[n] ~ /^SHA256:/ ? w[n] : "-")
         if (!(k in cnt)) { first[k] = ts; order[++no] = k }
         cnt[k]++; last[k] = ts
         if ((ip in fail) && fail[ip] > before[k]) before[k] = fail[ip]
@@ -679,7 +683,7 @@ scan_logins() {
       for (i = 0; i < 40; i++) if (i in sudo) print sudo[i]
       for (i = 1; i <= no; i++) { k = order[i]; print "A", first[k], last[k], cnt[k], before[k] + 0, k }
       nip = 0; for (i in fail) nip++
-      print "T", lines + 0, nfail + 0, nip
+      print "T", lines + 0, nfail + 0, nip, ninv + 0, ninvip + 0
     }')
 
   # One line out per line in, even for a bad timestamp, or later events would shift.
@@ -690,11 +694,11 @@ scan_logins() {
     done | while IFS= read -r d; do date -d "$d" +%s 2>/dev/null || echo; done)
   local i=0 e1 e2
   for line in "${recs[@]}"; do
-    IFS=$'\t' read -r kind first last count fails user ip method <<<"$line"
+    IFS=$'\t' read -r kind first last count fails user ip method fp <<<"$line"
     case $kind in
       A)
         e1=${dates[i]-}; e2=${dates[i+1]-}; i=$((i + 2))
-        show "accepted: user=$user from=$ip method=$method count=$count failed_before=$fails"
+        show "accepted: user=$user from=$ip method=$method count=$count failed_before=$fails key=$fp"
         event "$e1" "$src" "first accepted SSH login in logs: $user from $ip ($method)"
         [[ $count != 1 ]] && event "$e2" "$src" "last accepted SSH login: $user from $ip ($method), $count in total"
         if [[ $method != publickey ]] && (( fails >= 5 )); then
@@ -704,7 +708,7 @@ scan_logins() {
           finding LOW LOGIN_ROOT_PASSWORD "$src" "root logged in by $method from $ip"
         fi ;;
       E) event "${dates[i]-}" "$src" "$last $count"; i=$((i + 1)) ;;
-      T) total=$first; show "failed logins: $last from $count address(es); log lines read: $first" ;;
+      T) total=$first; show "failed logins: $last from $count address(es); unknown user names tried: $fails from $user address(es); log lines read: $first" ;;
     esac
   done
 

@@ -79,7 +79,7 @@ Your agent sends the masked report to its model provider. It contains host names
 - Only the last change time of a file is known, and logs may be rotated, edited or missing.
 - Package checksums come from the server's own database, which an attacker with root can edit.
 - Container images are not scanned. UDP sockets are not listed.
-- Tested in containers with Ubuntu 22.04, 24.04 and Debian 12, on staged traces and not on real break-ins. Kernel rootkit checks, immutable file flags and rarely seen findings have no lab scenario yet.
+- Tested in containers with Ubuntu 22.04, 24.04 and Debian 12, and on one ordinary Ubuntu 24.04 VPS running Docker. All break-in traces were staged; it has not been tried on a real break-in. Kernel rootkit checks, immutable file flags and rarely seen findings have no lab scenario yet.
 
 This is a first look, not a replacement for an incident response team. If money, health or other people's data is at stake, call one before changing anything.
 

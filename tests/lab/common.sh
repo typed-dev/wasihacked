@@ -43,6 +43,7 @@ d=$(date -d '2 days ago' +%Y-%m-%d)
   for i in 10 11 12 13 14 15; do
     echo "${d}T03:12:$i.000000+00:00 vps sshd[900]: Failed password for invalid user admin from 198.51.100.9 port 40$i ssh2"
   done
+  for i in 1 2 3; do echo "${d}T04:00:0$i.000000+00:00 vps sshd[905]: Invalid user oracle from 198.51.100.$i port 4100"; done
   echo "${d}T08:00:01.000000+00:00 vps sshd[901]: Failed password for deploy from 203.0.113.5 port 50001 ssh2"
   echo "${d}T08:00:09.000000+00:00 vps sshd[901]: Accepted password for deploy from 203.0.113.5 port 50001 ssh2"
   echo "${d}T09:30:00.000000+00:00 vps sshd[902]: Accepted publickey for deploy from 203.0.113.5 port 50002 ssh2: ED25519 SHA256:lab"

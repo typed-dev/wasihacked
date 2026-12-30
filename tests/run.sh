@@ -47,6 +47,8 @@ t_clean() { # base image
   hasnt "$o" '^FINDING \| (HIGH|MEDIUM)'
   has "$o" '^FINDING \| LOW \| PROC_REPLACED_EXE'
   has "$o" 'accepted: user=deploy from=203.0.113.5 method=password count=1 failed_before=1'
+  has "$o" 'unknown user names tried: 3 from 3 address'
+  has "$o" 'method=publickey .*key=SHA256:lab'
   hasnt "$o" 'lab-secret'
   [[ ! -s $o.err ]] || fail "stderr: $(head -5 "$o.err")"
   # Read-only: the collector must leave the container filesystem as it was.
@@ -89,6 +91,7 @@ MEDIUM \| PROMPT_INJECTION \| /etc/cron.d/logsync
 LOW \| NET_ODD_PORT .*127.0.0.1:4444
 X
   has "$o" '^TIMELINE .*new user: name=sysd'
+  has "$o" '^\| ESTAB out 127.0.0.1 -> 127.0.0.1:4444 .*comm=bash count=1'
   has "$o" '^TIMELINE .*first accepted SSH login in logs: root from 192.0.2.66'
   hasnt "$o" 'accepted: .*from=8.8.8.8'
   hasnt "$o" 'lab-secret'
