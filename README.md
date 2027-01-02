@@ -220,10 +220,6 @@ The skill itself was tried with fresh Claude Code sessions on both labs: one cor
 
 Other scenarios cover hostile file and process names, secret masking, a server booted with systemd, a real Docker daemon, missing tools, running without root, and the `npx` command over a real SSH connection.
 
-## Related tools
-
-[UAC](https://github.com/tclahr/uac) collects far more forensic data for specialists. [Driftkey](https://github.com/BenedettoLabs/driftkey) compares many hosts with a saved baseline. [SLEUTH](https://github.com/SignorMercurio/sleuth) is a skill for security teams that works through an MCP server. wasihacked is for the person with one VPS and a bad feeling.
-
 ## Contributing
 
 False alarms and missed traces are the most useful reports. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report one safely and how to add a check. For a security problem in the tool itself, see [SECURITY.md](SECURITY.md).
